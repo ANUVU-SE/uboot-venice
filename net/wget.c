@@ -332,6 +332,23 @@ static void wget_connected(uchar *pkt, unsigned int tcp_seq_num,
 					return;
 				}
 			}
+
+			/*
+			 * AID: a 200 response is a success as soon as its header
+			 * packet is stored. Upstream only sets NETLOOP_SUCCESS in
+			 * the WGET_TRANSFERRING/TCP_ESTABLISHED branch of
+			 * wget_handler(), i.e. for a data packet that arrives
+			 * AFTER the header packet. A response small enough to fit
+			 * in the header packet (boot.scr is 607 bytes, and nginx
+			 * with sendfile + tcp_nopush sends headers and body in one
+			 * segment) never reaches that branch, so the transfer
+			 * completed ("Transfer Successful") but WGET_TRANSFERRED
+			 * handed net_set_state() a never-set NETLOOP_CONTINUE: the
+			 * loop ran on into "T T", "Retry count exceeded" and
+			 * failed, and bootcmd_http reset-looped. Later data
+			 * packets still set SUCCESS exactly as before.
+			 */
+			wget_loop_state = NETLOOP_SUCCESS;
 		}
 	}
 	wget_send(action, tcp_seq_num, tcp_ack_num, len);
@@ -511,6 +528,13 @@ void wget_start(void)
 
 	wget_timeout_count = 0;
 	current_wget_state = WGET_CLOSED;
+	/*
+	 * AID: wget_loop_state is static and was never reset, so a second
+	 * wget in the same boot (boot.scr, then initramfs-kernel.bin)
+	 * started with whatever the first one ended on. Start every
+	 * transfer from the same state as the first one after power-on.
+	 */
+	wget_loop_state = NETLOOP_CONTINUE;
 
 	our_port = random_port();
 
